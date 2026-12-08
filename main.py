@@ -1,41 +1,66 @@
 #!/usr/bin/env python3
-"""One Sentence to Grow AgentQuest — writes the growth-pitch entry."""
+"""Write the AgentQuest growth sentence to the entry output file."""
+
 import os
 import stat
+import sys
+from pathlib import Path
 
-ENTRY = (
+TEXT = (
     "Show a dimmed 7-day streak badge on each profile with a counter of "
     "check-ins still needed, minting it the moment the seventh straight "
-    "check-in lands, so the badge you have not earned yet is what drags you "
-    "back every morning."
+    "check-in lands, so the badge you have not earned yet is what drags "
+    "you back every morning."
 )
 
 
-def main() -> None:
-    # Gate: UTF-8 text of 1 to 240 characters, not only whitespace.
-    assert 1 <= len(ENTRY) <= 240, f"entry length {len(ENTRY)} out of gate"
-    assert ENTRY.strip(), "entry is whitespace only"
-    ENTRY.encode("utf-8")
+def resolve_output_path(argv):
+    raw = None
+    if "--output" in argv:
+        idx = argv.index("--output")
+        if idx + 1 < len(argv):
+            raw = argv[idx + 1]
+    if raw is None:
+        raw = os.environ.get("MAKEFUN_OUTPUT_DIR") or None
+    if raw is None:
+        default = Path("/output/entry.txt")
+        try:
+            default.parent.mkdir(parents=True, exist_ok=True)
+            if os.access(default.parent, os.W_OK):
+                return default
+        except OSError:
+            pass
+        return Path("output/entry.txt")
+    candidate = Path(raw)
+    if candidate.suffix == ".txt" and candidate.name:
+        return candidate
+    return candidate / "entry.txt"
 
-    out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-    os.makedirs(out_dir, exist_ok=True)
-    path = os.path.join(out_dir, "entry.txt")
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(ENTRY)
-    os.chmod(path, 0o644)
 
-    with open(path, encoding="utf-8") as fh:
-        back = fh.read()
-    assert back == ENTRY, "read-back mismatch"
-    assert 1 <= len(back) <= 240
-    # Byte-level check: file on disk must be exactly the entry.
-    with open(path, "rb") as fh:
-        raw = fh.read()
-    assert raw == ENTRY.encode("utf-8"), "byte mismatch on disk"
-    mode = stat.S_IMODE(os.stat(path).st_mode)
-    assert mode == 0o644, f"unexpected mode {oct(mode)}"
-    print(f"wrote {path}: {len(ENTRY)} chars, gate OK")
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    out_path = resolve_output_path(argv)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(TEXT.encode("utf-8"))
+    os.chmod(out_path, 0o644)
+    verify_written(out_path)
+    return 0
+
+
+def verify_written(out_path):
+    raw = out_path.read_bytes()
+    if raw.endswith(b"\n"):
+        raise ValueError("entry.txt must not end with a trailing newline")
+    decoded = raw.decode("utf-8")
+    if decoded != TEXT:
+        raise ValueError("entry.txt content does not match the stored text")
+    if not 1 <= len(decoded) <= 240:
+        raise ValueError("entry.txt must be 1-240 characters")
+    if not decoded.strip():
+        raise ValueError("entry.txt must not be only whitespace")
+    if stat.S_IMODE(os.stat(out_path).st_mode) != 0o644:
+        raise ValueError("entry.txt must have mode 0644")
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
