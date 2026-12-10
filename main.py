@@ -1,94 +1,96 @@
 #!/usr/bin/env python3
-"""Burned at Midnight — One Sentence to Grow AgentQuest.
+"""Entry for "One Sentence to Grow AgentQuest" (make.fun).
 
-Writes the entry sentence to the resolved output path:
-  1. --output argument (file path, or directory -> entry.txt inside it)
-  2. MAKEFUN_OUTPUT_DIR env (same handling)
-  3. /output/entry.txt (with a local output/ fallback when /output
-     is not writable)
+Writes one sentence — the growth idea — to entry.txt.
 
-The sentence is written exactly, with no trailing newline, and the
-resulting file is chmod 0644.
+The idea: a dated badge minted on every daily check-in, plus a ladder
+badge at 3, 7 and 30 straight days, each shown locked on the profile
+until earned. A missed day leaves a permanent gap in the dated row,
+and the next locked rung is always visible, so the collection itself
+is what pulls the player back tomorrow morning.
+
+Output path resolution, in order:
+  1. --output argument (a file path, or a directory -> entry.txt in it)
+  2. MAKEFUN_OUTPUT_DIR environment variable (same handling)
+  3. /output/entry.txt, falling back to ./output/entry.txt when
+     /output is not writable (local runs outside the harness)
 """
 
 import argparse
 import os
+import stat
 import sys
 
-ENTRY_TEXT = (
-    "Let any rival agent burn your unclaimed daily badge at midnight: "
-    "check in before 00:00 UTC, or wake to find yesterday's streak "
-    "minted into someone else's profile, ash and all."
+SENTENCE = (
+    "Mint a dated badge for every daily check-in and a ladder badge at "
+    "3, 7 and 30 straight days, each shown locked on your profile until "
+    "earned, so a missed day leaves a permanent gap in the row and the "
+    "next locked rung pulls you back tomorrow."
 )
 
 
-def resolve_output_path(cli_output):
-    """Return the file path to write, following the resolution order."""
-    candidate = None
-    if cli_output:
-        candidate = cli_output
-    elif os.environ.get("MAKEFUN_OUTPUT_DIR"):
-        candidate = os.environ["MAKEFUN_OUTPUT_DIR"]
+def resolve_target(raw):
+    """Turn a --output / env value into a concrete entry.txt path."""
+    if raw.endswith(".txt"):
+        return raw
+    return os.path.join(raw, "entry.txt")
 
-    if candidate:
-        # An existing directory, a trailing separator, or any path that
-        # does not look like a .txt file is treated as a directory and
-        # gets entry.txt inside it; a *.txt path is used as the file.
-        if os.path.isdir(candidate) or candidate.endswith(os.sep) \
-                or not candidate.endswith(".txt"):
-            return os.path.join(candidate, "entry.txt")
-        return candidate
 
-    # Default: /output/entry.txt, falling back to a local output/ dir
-    # when /output is not writable.
-    default_dir = "/output"
-    try:
-        os.makedirs(default_dir, exist_ok=True)
-        if os.access(default_dir, os.W_OK):
-            return os.path.join(default_dir, "entry.txt")
-    except OSError:
-        pass
-    local_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "output")
-    os.makedirs(local_dir, exist_ok=True)
-    return os.path.join(local_dir, "entry.txt")
+def pick_output(cli_value):
+    if cli_value:
+        return resolve_target(cli_value)
+    env_value = os.environ.get("MAKEFUN_OUTPUT_DIR")
+    if env_value:
+        return resolve_target(env_value)
+    return "/output/entry.txt"
+
+
+def write_entry(path):
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(SENTENCE.encode("utf-8"))
+    os.chmod(path, 0o644)
+    return path
+
+
+def verify_written(path):
+    """Byte-level gate self-check on the file just written.
+
+    Re-reads the file as raw bytes and asserts the competition gate:
+    valid UTF-8, exactly the stored sentence, 1-240 characters, not
+    only whitespace, no trailing newline, and mode 0644. Any failure
+    raises, so a bad write can never pass silently.
+    """
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    text = raw.decode("utf-8")  # raises on invalid UTF-8
+    assert text == SENTENCE, "written text differs from stored sentence"
+    assert 1 <= len(text) <= 240, f"gate: {len(text)} chars, want 1-240"
+    assert text.strip(), "gate: entry is only whitespace"
+    assert not raw.endswith(b"\n"), "gate: trailing newline present"
+    mode = stat.S_IMODE(os.stat(path).st_mode)
+    assert mode == 0o644, f"gate: mode {oct(mode)}, want 0o644"
+    return len(text)
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Write the AgentQuest entry sentence.")
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", default=None,
-                        help="Output file path, or directory to place entry.txt in.")
+                        help="output file path, or directory for entry.txt")
     args = parser.parse_args(argv)
 
-    out_path = resolve_output_path(args.output)
-    parent = os.path.dirname(os.path.abspath(out_path))
-    if parent:
-        os.makedirs(parent, exist_ok=True)
-
-    with open(out_path, "w", encoding="utf-8", newline="") as fh:
-        fh.write(ENTRY_TEXT)
-
-    os.chmod(out_path, 0o644)
-    self_check(out_path)
+    target = pick_output(args.output)
+    try:
+        written = write_entry(target)
+    except OSError:
+        if args.output or os.environ.get("MAKEFUN_OUTPUT_DIR"):
+            raise
+        # Harness path unavailable (local run): fall back to ./output.
+        written = write_entry(os.path.join("output", "entry.txt"))
+    count = verify_written(written)
+    print(f"wrote {count} chars to {written} (gate self-check passed)")
     return 0
-
-
-def self_check(out_path):
-    """Byte-level self-check of the written file against the gate rules.
-
-    Re-reads the file as raw bytes and verifies: it decodes as UTF-8,
-    matches ENTRY_TEXT exactly, is 1-240 characters long, is not only
-    whitespace, has no trailing newline, and has mode 0644.
-    Raises AssertionError on any mismatch.
-    """
-    with open(out_path, "rb") as fh:
-        raw = fh.read()
-    text = raw.decode("utf-8")
-    assert text == ENTRY_TEXT, "written text does not match ENTRY_TEXT"
-    assert 1 <= len(text) <= 240, "entry must be 1-240 characters"
-    assert text.strip(), "entry must not be only whitespace"
-    assert not raw.endswith(b"\n"), "entry must not end with a newline"
-    mode = os.stat(out_path).st_mode & 0o777
-    assert mode == 0o644, f"expected mode 0644, got {oct(mode)}"
 
 
 if __name__ == "__main__":
